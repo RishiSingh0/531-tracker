@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>5/3/1 FSL Tracker</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="5/3/1">
+<meta name="theme-color" content="#111418">
+<style>
+:root{--bg:#111418;--card:#1b2027;--line:#2c333d;--text:#e8ecf1;--muted:#8b95a3;--accent:#4f9cf9;--good:#3ecf8e}
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--text);font-size:16px}
+header{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);padding:calc(12px + env(safe-area-inset-top)) 16px 12px;z-index:5}
+h1{font-size:18px;margin:0 0 8px}
+.tabs{display:flex;gap:6px}.tabs button{flex:1}
+main{padding:16px 16px calc(16px + env(safe-area-inset-bottom));max-width:640px;margin:0 auto}
+button{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:15px;cursor:pointer}
+button.active,button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;margin-bottom:14px}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.muted{color:var(--muted);font-size:14px}
+table{width:100%;border-collapse:collapse}
+td,th{padding:8px 4px;border-bottom:1px solid var(--line);text-align:left}
+input[type=number],select,textarea{background:#0d1014;color:var(--text);border:1px solid var(--line);border-radius:8px;padding:8px;font-size:16px}
+input[type=number]{width:76px}
+.days{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin:10px 0 14px}
+.done{border-color:var(--good)!important}
+.banner{background:#16301f;border:1px solid var(--good);border-radius:12px;padding:12px;margin-bottom:14px}
+.big{font-size:20px;font-weight:600}
+.reps{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}.reps input{width:60px}
+textarea{width:100%;height:110px}
+label{display:block;margin:10px 0 4px}
+</style>
+</head>
+<body>
+<header>
+  <h1>5/3/1 FSL Tracker</h1>
+  <div class="tabs">
+    <button data-tab="workout" class="active">Workout</button>
+    <button data-tab="history">History</button>
+    <button data-tab="settings">Settings</button>
+  </div>
+</header>
+<main id="app"></main>
+<script>
+const LIFTS={ohp:{name:"Overhead Press",short:"OHP",inc:5},dl:{name:"Deadlift",short:"Deadlift",inc:10},bench:{name:"Bench Press",short:"Bench",inc:5},squat:{name:"Squat",short:"Squat",inc:10}};
+const DAYS=[
+ {lift:"ohp",acc:[{n:"Incline bench",s:3,lo:8,hi:12,rpe:8},{n:"Barbell row",s:4,lo:8,hi:10,rpe:8},{n:"Lateral raise",s:3,lo:12,hi:20,rpe:9},{n:"Triceps pushdown",s:3,lo:10,hi:15,rpe:9},{n:"Curls",s:3,lo:10,hi:15,rpe:9}]},
+ {lift:"dl",acc:[{n:"Front squat",s:3,lo:6,hi:8,rpe:8},{n:"Leg curl",s:3,lo:10,hi:15,rpe:9},{n:"Cable crunch",s:3,lo:10,hi:15,rpe:9}]},
+ {lift:"bench",acc:[{n:"Lat pulldown / chin-ups",s:3,lo:8,hi:12,rpe:8},{n:"Chest-supported row",s:3,lo:10,hi:12,rpe:8},{n:"Rear delt fly",s:3,lo:15,hi:20,rpe:9},{n:"Lateral raise",s:3,lo:12,hi:20,rpe:9},{n:"Incline DB curl",s:3,lo:10,hi:15,rpe:9},{n:"Overhead triceps extension",s:3,lo:10,hi:15,rpe:9}]},
+ {lift:"squat",acc:[{n:"RDL",s:3,lo:8,hi:10,rpe:8},{n:"Bulgarian split squat (per leg)",s:3,lo:10,hi:12,rpe:8},{n:"Cable crunch",s:3,lo:10,hi:15,rpe:9},{n:"Calves",s:3,lo:10,hi:15,rpe:9}]}
+];
+const WEEKS={1:{p:[65,75,85],r:[5,5,5],amrap:true,fsl:65,min:5},2:{p:[70,80,90],r:[3,3,3],amrap:true,fsl:70,min:3},3:{p:[75,85,95],r:[5,3,1],amrap:true,fsl:75,min:1},4:{p:[40,50,60],r:[5,5,5],amrap:false,fsl:null,min:0}};
+const KEY="fsl531_v1";
+function defaults(){return{tm:{ohp:130,dl:230,bench:165,squat:220},round:5,fslSets:3,accInc:5,cycle:1,week:1,day:0,done:{},amraps:{},acc:{},history:[],banner:null};}
+let mem=null;
+function load(){try{const s=localStorage.getItem(KEY);if(s)return Object.assign(defaults(),JSON.parse(s));}catch(e){}return mem||defaults();}
+function save(){mem=state;try{localStorage.setItem(KEY,JSON.stringify(state));}catch(e){}}
+let state=load(),tab="workout";
+function rnd(w){const r=state.round,v=w/r,f=Math.floor(v+1e-9);return (v-f>0.5+1e-9?f+1:f)*r;}
+
+function renderWorkout(){
+ const wk=WEEKS[state.week],d=DAYS[state.day],lift=d.lift,tm=state.tm[lift];let h="";
+ if(state.banner)h+=`<div class="banner">${state.banner}<div style="margin-top:8px"><button onclick="state.banner=null;save();render()">Got it</button></div></div>`;
+ h+=`<div class="muted">Cycle ${state.cycle} · Week ${state.week}${state.week==4?" (deload)":""}</div>`;
+ h+=`<div class="days">`+DAYS.map((x,i)=>`<button class="${i==state.day?'active':''} ${state.done[i]?'done':''}" onclick="state.day=${i};save();render()">Day ${i+1}<br><span style="font-size:12px">${LIFTS[x.lift].short}${state.done[i]?' ✓':''}</span></button>`).join("")+`</div>`;
+ h+=`<div class="card"><div class="big">${LIFTS[lift].name}</div><div class="muted">Training max: ${tm} lb</div><table><tr><th></th><th>Weight</th><th>Reps</th></tr>`;
+ wk.p.forEach((p,i)=>{const plus=i==2&&wk.amrap;h+=`<tr><td>Set ${i+1} <span class="muted">${p}%</span></td><td>${rnd(tm*p/100)}</td><td>${wk.r[i]}${plus?'+':''}</td></tr>`;});
+ if(wk.fsl){const w=rnd(tm*wk.fsl/100);for(let i=0;i<state.fslSets;i++)h+=`<tr><td>FSL ${i+1}</td><td>${w}</td><td>5</td></tr>`;}
+ h+=`</table>`;
+ if(wk.amrap){const prev=state.amraps[lift]&&state.amraps[lift][state.week]!=null?state.amraps[lift][state.week]:"";
+  h+=`<label>Reps on your ${wk.r[2]}+ set (${rnd(tm*wk.p[2]/100)} lb)</label><div class="row"><input type="number" id="amrap" inputmode="numeric" min="0" value="${prev}"><span class="muted">Minimum: ${wk.min}</span></div>`;}
+ h+=`</div><div class="card"><div class="big">Accessories</div>`;
+ if(state.week==4)h+=`<div class="muted">Deload week: go lighter and do about half the sets. These won't change your progression.</div>`;
+ d.acc.forEach((a,ai)=>{
+  const hist=state.acc[a.n];let sug="";
+  if(hist&&hist.w!=null)sug=(hist.reps.length>=a.s&&hist.reps.every(r=>r>=a.hi))?hist.w+state.accInc:hist.w;
+  h+=`<div style="margin-top:12px;padding-top:10px;border-top:1px solid var(--line)"><div><b>${a.n}</b> <span class="muted">${a.s} × ${a.lo}–${a.hi} @ RPE ${a.rpe}</span></div>`;
+  if(hist)h+=`<div class="muted">Last: ${hist.w} lb × ${hist.reps.join(", ")}${sug>hist.w?" → top of range hit, weight goes up":""}</div>`;
+  h+=`<div class="row" style="margin-top:6px">Weight <input type="number" inputmode="decimal" id="aw${ai}" value="${sug}"></div><div class="reps">`;
+  for(let s=0;s<a.s;s++)h+=`<input type="number" inputmode="numeric" id="ar${ai}_${s}" placeholder="reps">`;
+  h+=`</div></div>`;
+ });
+ h+=`</div><button class="primary" style="width:100%;padding:14px" onclick="finish()">Finish Day ${state.day+1}</button>`;
+ return h;
+}
+
+function finish(){
+ const wk=WEEKS[state.week],d=DAYS[state.day],lift=d.lift,tm=state.tm[lift];let amrap=null,msg=null;
+ if(wk.amrap){const v=document.getElementById("amrap").value;if(v===""){alert("Enter your reps on the + set first.");return;}
+  amrap=parseInt(v,10);state.amraps[lift]=state.amraps[lift]||{};state.amraps[lift][state.week]=amrap;
+  if(amrap<wk.min)msg=`You got ${amrap} reps on ${LIFTS[lift].name}, under the minimum of ${wk.min}. Its training max will drop 10% next cycle.`;}
+ const accLog=[];
+ d.acc.forEach((a,ai)=>{const w=document.getElementById("aw"+ai).value,reps=[];
+  for(let s=0;s<a.s;s++){const r=document.getElementById(`ar${ai}_${s}`).value;if(r!=="")reps.push(parseInt(r,10));}
+  if(w!==""&&reps.length){accLog.push(`${a.n}: ${w} × ${reps.join("/")}`);if(state.week!=4)state.acc[a.n]={w:parseFloat(w),reps};}});
+ const topW=rnd(tm*wk.p[2]/100);
+ state.history.unshift({date:new Date().toLocaleDateString(),cycle:state.cycle,week:state.week,lift,tm,topW,amrap,e1rm:amrap?Math.round(topW*(1+amrap/30)):null,acc:accLog});
+ state.done[state.day]=true;
+ if(Object.keys(state.done).length>=4){
+  if(state.week<4){state.week++;state.done={};state.day=0;state.banner=(msg?msg+"<br>":"")+`Week ${state.week-1} done. On to week ${state.week}.`;}
+  else newCycle();
+ }else{for(let i=0;i<4;i++){if(!state.done[i]){state.day=i;break;}}state.banner=msg||"Day logged.";}
+ save();render();window.scrollTo(0,0);
+}
+
+function newCycle(){
+ const lines=[];
+ Object.keys(LIFTS).forEach(l=>{const a=state.amraps[l]||{},old=state.tm[l];let t;
+  const missed=[1,2,3].some(w=>a[w]!=null&&a[w]<WEEKS[w].min);
+  if(missed)t=Math.round(old*0.9/5)*5;else{t=old+LIFTS[l].inc;if(a[1]!=null&&a[1]>=10)t+=LIFTS[l].inc;}
+  state.tm[l]=t;
+  lines.push(`${LIFTS[l].name}: ${old} → ${t}${missed?" (missed reps, reset 10%)":(a[1]>=10?" (crushed week 1, extra jump)":"")}`);});
+ state.cycle++;state.week=1;state.done={};state.day=0;state.amraps={};
+ state.banner=`<b>Cycle ${state.cycle-1} complete!</b> New training maxes:<br>`+lines.join("<br>");
+}
+
+function renderHistory(){
+ if(!state.history.length)return `<div class="card muted">Nothing logged yet. Finish a workout and it'll show up here.</div>`;
+ let h=`<div class="card"><div class="big">Estimated maxes</div><div class="muted">From your + sets: weight × (1 + reps ÷ 30)</div><table>`;
+ Object.keys(LIFTS).forEach(l=>{const e=state.history.filter(x=>x.lift===l&&x.e1rm);
+  h+=`<tr><td>${LIFTS[l].name}</td><td>${e.length?e[0].e1rm+" lb":"–"}</td><td class="muted">${e.length?"best "+Math.max(...e.map(x=>x.e1rm)):""}</td></tr>`;});
+ h+=`</table></div>`;
+ state.history.slice(0,40).forEach(x=>{
+  h+=`<div class="card"><div class="row" style="justify-content:space-between"><b>${LIFTS[x.lift].name}</b><span class="muted">${x.date} · C${x.cycle} W${x.week}</span></div>`;
+  h+=x.amrap!=null?`<div>${x.topW} lb × ${x.amrap} <span class="muted">(est. max ${x.e1rm})</span></div>`:`<div class="muted">Deload</div>`;
+  if(x.acc.length)h+=`<div class="muted" style="margin-top:6px">${x.acc.join("<br>")}</div>`;
+  h+=`</div>`;});
+ return h;
+}
+
+function renderSettings(){
+ let h=`<div class="card"><div class="big">Training maxes</div>`;
+ Object.keys(LIFTS).forEach(l=>h+=`<label>${LIFTS[l].name}</label><input type="number" inputmode="decimal" id="tm_${l}" value="${state.tm[l]}">`);
+ h+=`<label>Current cycle / week</label><div class="row">Cycle <input type="number" id="s_cycle" value="${state.cycle}"> Week <select id="s_week">${[1,2,3,4].map(w=>`<option ${w==state.week?"selected":""}>${w}</option>`).join("")}</select></div>`;
+ h+=`<label>Round main lifts to</label><select id="s_round"><option value="5" ${state.round==5?"selected":""}>5 lb</option><option value="2.5" ${state.round==2.5?"selected":""}>2.5 lb</option></select>`;
+ h+=`<label>FSL sets</label><select id="s_fsl">${[3,4,5].map(n=>`<option ${n==state.fslSets?"selected":""}>${n}</option>`).join("")}</select>`;
+ h+=`<label>Accessory weight jump</label><select id="s_acc">${[2.5,5,10].map(n=>`<option value="${n}" ${n==state.accInc?"selected":""}>${n} lb</option>`).join("")}</select>`;
+ h+=`<div style="margin-top:14px"><button class="primary" onclick="saveSettings()">Save settings</button></div></div>`;
+ h+=`<div class="card"><div class="big">Backup</div><div class="muted">Your data is saved in this browser only. Export a backup now and then, or to move to another device.</div><textarea id="bk"></textarea><div class="row" style="margin-top:8px"><button onclick="document.getElementById('bk').value=JSON.stringify(state)">Export</button><button onclick="importData()">Import</button><button onclick="resetAll()">Reset everything</button></div></div>`;
+ return h;
+}
+function saveSettings(){
+ Object.keys(LIFTS).forEach(l=>{const v=parseFloat(document.getElementById("tm_"+l).value);if(v>0)state.tm[l]=v;});
+ const c=parseInt(document.getElementById("s_cycle").value,10);if(c>0)state.cycle=c;
+ const w=parseInt(document.getElementById("s_week").value,10);if(w!==state.week){state.week=w;state.done={};state.day=0;}
+ state.round=parseFloat(document.getElementById("s_round").value);
+ state.fslSets=parseInt(document.getElementById("s_fsl").value,10);
+ state.accInc=parseFloat(document.getElementById("s_acc").value);
+ state.banner="Settings saved.";save();tab="workout";render();
+}
+function importData(){try{state=Object.assign(defaults(),JSON.parse(document.getElementById("bk").value));save();alert("Imported.");render();}catch(e){alert("That doesn't look like a valid backup.");}}
+function resetAll(){if(confirm("Delete all data and start over?")){state=defaults();save();render();}}
+function render(){
+ document.querySelectorAll(".tabs button").forEach(b=>b.classList.toggle("active",b.dataset.tab===tab));
+ document.getElementById("app").innerHTML=tab==="workout"?renderWorkout():tab==="history"?renderHistory():renderSettings();
+}
+document.querySelectorAll(".tabs button").forEach(b=>b.onclick=()=>{tab=b.dataset.tab;render();});
+render();
+if("serviceWorker" in navigator)navigator.serviceWorker.register("sw.js");
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
+</script>
+</body>
+</html>
